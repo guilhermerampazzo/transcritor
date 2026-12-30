@@ -35,37 +35,55 @@ struct Bubble {
 
 func parseVoiceBubble(desc raw: String, frame: CGRect, chat: String, occurrence: Int) -> Bubble? {
     let d = cleanLabel(raw)
-    let lower = d.lowercased()
-    let received = lower.hasPrefix("mensagem de voz") || lower.hasPrefix("voice message")
-    let sent = (lower.hasPrefix("sua mensagem") || lower.hasPrefix("your message")) && (lower.contains("mensagem de voz") || lower.contains("voice message"))
-    guard received || sent else { return nil }
+    let lower = d.lowercased() as NSString
+    let full = NSRange(location: 0, length: lower.length)
 
-    // Duration: "Duração: 1 minuto e 9 segundos", "Duration: 16 seconds"
+    // Respostas citam a mensagem original depois de "Mensagem citada." / "Quoted message".
+    // O áudio real vem antes desse marcador; o trecho citado não deve contar como áudio.
+    let quoteRegex = try! NSRegularExpression(pattern: "(?i)(mensagem citada|quoted message|message quoted)")
+    let quoteMatch = quoteRegex.firstMatch(in: lower as String, range: full)
+    let actualLen = quoteMatch.map { $0.range.location } ?? lower.length
+    let actual = lower.substring(with: NSRange(location: 0, length: actualLen)) as NSString
+
+    // Descrição estruturada do áudio real: "Mensagem de voz, Duração:", "Voice message from X, Duration:",
+    // "Sua mensagem de voz, Duração:", "Your voice message, Duration:" etc.
+    let voiceRegex = try! NSRegularExpression(pattern: "(?i)(sua mensagem de voz|your voice message|mensagem de voz(?: de [^,]+)?|voice message(?: from [^,]+)?)\\s*,\\s*(?:dura[çc][ãa]o|duration)\\s*:")
+    let actualRange = NSRange(location: 0, length: actual.length)
+    guard let vm = voiceRegex.firstMatch(in: actual as String, range: actualRange) else { return nil }
+
+    let voiceStart = vm.range.location
+    let segment = actual.substring(from: voiceStart) as NSString
+    let segRange = NSRange(location: 0, length: segment.length)
+    let prefix = actual.substring(to: voiceStart).lowercased()
+    let marker = actual.substring(with: vm.range(at: 1)).lowercased()
+
+    // Duração: "Duração: 1 minuto e 9 segundos", "Duration: 16 seconds"
     var seconds = 0
     let durRegex = try! NSRegularExpression(pattern: "(\\d+)\\s*(segundos?|minutos?|horas?|seconds?|minutes?|hours?)", options: [.caseInsensitive])
-    let ns = lower as NSString
-    for m in durRegex.matches(in: lower, range: NSRange(location: 0, length: ns.length)) {
-        guard let n = Int(ns.substring(with: m.range(at: 1))) else { continue }
-        let unit = ns.substring(with: m.range(at: 2)).lowercased()
+    for m in durRegex.matches(in: segment as String, range: segRange) {
+        guard let n = Int(segment.substring(with: m.range(at: 1))) else { continue }
+        let unit = segment.substring(with: m.range(at: 2)).lowercased()
         if unit.hasPrefix("segundo") || unit.hasPrefix("second") { seconds += n }
         else if unit.hasPrefix("minuto") || unit.hasPrefix("minute") { seconds += n * 60 }
         else if unit.hasPrefix("hora") || unit.hasPrefix("hour") { seconds += n * 3600 }
     }
 
-    // Time: last HH:MM / HH.MM in the label (24h or 12h with AM/PM)
+    // Horário: último HH:MM / HH.MM do próprio áudio (24h ou 12h com AM/PM)
     var hour = -1, minute = -1
     let timeRegex = try! NSRegularExpression(pattern: "(?<!\\d)(\\d{1,2})[:.](\\d{2})(?!\\d)(\\s*[ap]\\.?m\\.?)?", options: [.caseInsensitive])
-    if let m = timeRegex.matches(in: lower, range: NSRange(location: 0, length: ns.length)).last {
-        hour = Int(ns.substring(with: m.range(at: 1))) ?? -1
-        minute = Int(ns.substring(with: m.range(at: 2))) ?? -1
+    if let m = timeRegex.matches(in: segment as String, range: segRange).last {
+        hour = Int(segment.substring(with: m.range(at: 1))) ?? -1
+        minute = Int(segment.substring(with: m.range(at: 2))) ?? -1
         if m.range(at: 3).location != NSNotFound {
-            let suffix = ns.substring(with: m.range(at: 3)).lowercased()
+            let suffix = segment.substring(with: m.range(at: 3)).lowercased()
             if suffix.contains("p"), hour < 12 { hour += 12 }
             if suffix.contains("a"), hour == 12 { hour = 0 }
         }
     }
     guard seconds > 0, hour >= 0, minute >= 0, hour < 24, minute < 60 else { return nil }
-    let fromMe = sent
+
+    let fromMe = prefix.contains("sua mensagem") || prefix.contains("your message") || prefix.contains("enviada para") || prefix.contains("sent to")
+        || marker.hasPrefix("sua mensagem") || marker.hasPrefix("your voice")
     return Bubble(key: "\(chat)|\(d)#\(occurrence)", frame: frame, desc: d, duration: seconds, hour: hour, minute: minute, fromMe: fromMe, chat: chat)
 }
 
