@@ -348,8 +348,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopo
     private func setupStatusItem() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let b = statusItem.button {
-            b.image = NSImage(systemSymbolName: "waveform", accessibilityDescription: "Transcritor")
-            b.image?.isTemplate = true
+            if let brand = NSImage(named: "StatusIcon") ?? Bundle.main.url(forResource: "StatusIcon", withExtension: "png").flatMap({ NSImage(contentsOf: $0) }) {
+                brand.size = NSSize(width: 18, height: 18)
+                brand.isTemplate = true
+                b.image = brand
+            } else {
+                b.image = NSImage(systemSymbolName: "waveform", accessibilityDescription: "Transcritor")
+                b.image?.isTemplate = true
+            }
             b.toolTip = "Transcritor — transcrição de áudios do WhatsApp"
         }
         let menu = NSMenu()

@@ -78,6 +78,10 @@ O botão da barra de menus tem **Ativar**, **Desativar**, **Limpar tudo…** (ap
 - Se existirem dois áudios com mesma duração, mesmo minuto e mesma direção, o app considera ambíguo e não envia nada.
 - O custo de cada chamada é o da OpenRouter para o modelo escolhido. O `usage.cost` retornado pela API é guardado no cache.
 
+## Créditos
+
+Ícone do app e da barra de menus: CodeMaster ([codermaster.com.br/icone.svg](https://codermaster.com.br/icone.svg)). O logotipo é marca do seu titular e não é abrangido pela licença do código.
+
 ## Licença
 
 MIT + NO CLAUDE License (MITNC-1.0), SPDX `LicenseRef-MITNC-1.0`. O texto oficial está em [the-shop/mitnc](https://github.com/the-shop/mitnc) e a cópia deste projeto está em [LICENSE](LICENSE), com copyright de Guilherme Rampazzo da Silva.
