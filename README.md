@@ -22,7 +22,7 @@ cp -R build/Transcritor.app ~/Applications/
 open ~/Applications/Transcritor.app
 ```
 
-O app é assinado localmente (ad hoc), sem Developer ID. Por isso o macOS pede permissões na primeira execução e pode pedir de novo depois de recompilar.
+O `build.sh` procura uma identidade Apple Development ou Developer ID no Keychain e assina com ela. Assim o requisito de código fica estável e o macOS mantém Acessibilidade e Acesso Total ao Disco entre atualizações. Sem identidade Apple, ele usa assinatura ad hoc e as permissões podem precisar ser reativadas depois de cada build.
 
 ## Configurar a chave da OpenRouter
 
