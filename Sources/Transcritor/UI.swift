@@ -71,6 +71,7 @@ final class TranscriptViewController: NSViewController {
     var onClose: (() -> Void)?
     var onOpenSettings: (() -> Void)?
     var onSizeChange: ((NSSize) -> Void)?
+    var headerTitle: String = "Transcrição" { didSet { if isViewLoaded { render() } } }
 
     private let contentWidth: CGFloat = 316
     private let innerWidth: CGFloat = 286
@@ -159,7 +160,7 @@ final class TranscriptViewController: NSViewController {
     private func render() {
         guard isViewLoaded else { return }
         for v in stack.arrangedSubviews { stack.removeArrangedSubview(v); v.removeFromSuperview() }
-        stack.addArrangedSubview(header())
+        stack.addArrangedSubview(header(headerTitle))
         switch state {
         case .loading(let message):
             let spinner = NSProgressIndicator()
@@ -299,6 +300,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopo
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         enabled = defaults.object(forKey: "enabled") as? Bool ?? true
+        clearTempAudioFiles()
         setupStatusItem()
         setupOverlay()
         let t = Timer(timeInterval: 0.08, target: self, selector: #selector(tick), userInfo: nil, repeats: true)
@@ -441,6 +443,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopo
         alert.addButton(withTitle: "Cancelar")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         let removed = store.clearAll()
+        clearTempAudioFiles()
         transcribedKeys.removeAll()
         transcribedHashForBubble.removeAll()
         let done = NSAlert()
@@ -469,7 +472,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopo
         overlayButton.imageHugsTitle = true
         overlayButton.contentTintColor = .white
         overlayButton.appearance = NSAppearance(named: .darkAqua)
-        overlayButton.toolTip = "Transcrever este áudio com a OpenRouter"
+        overlayButton.toolTip = "Transcrever com a OpenRouter"
         overlayButton.setButtonType(.momentaryChange)
         overlayButton.autoresizingMask = [.width, .height]
         overlayPanel.contentView?.addSubview(overlayButton)
@@ -576,7 +579,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopo
             let norm = cleanLabel(desc)
             let occ = occurrences[norm, default: 0]
             occurrences[norm] = occ + 1
-            if let b = parseVoiceBubble(desc: desc, frame: axFrame(row), chat: chat, occurrence: occ) {
+            if let b = parseMediaBubble(desc: desc, frame: axFrame(row), chat: chat, occurrence: occ) {
                 // skip fully off-screen rows
                 if b.frame.maxY > tableFrame.minY + 2 && b.frame.minY < tableFrame.maxY - 2 { bubbles.append(b) }
             }
@@ -596,7 +599,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopo
         ctrl.onClose = { [weak self] in self?.closePopover() }
         ctrl.onRetry = { [weak self] in self?.retryOrRedo() }
         ctrl.onOpenSettings = { [weak self] in self?.openFullDiskAccessSettings() }
-        ctrl.state = .loading("Localizando áudio…")
+        ctrl.headerTitle = bubble.kind == .video ? "Transcrição do vídeo" : "Transcrição"
+        ctrl.state = .loading(bubble.kind == .video ? "Localizando vídeo…" : "Localizando áudio…")
         let pop = NSPopover()
         pop.contentViewController = ctrl
         pop.behavior = .applicationDefined // stays open while the user right-clicks "Salvar em Downloads" no WhatsApp; fecha pelo X
@@ -690,7 +694,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopo
         downloadWatchStart = nil
         let bubbleKey = bubble.key
         if popoverController != nil {
-            popoverController?.state = .loading(force ? "Refazendo transcrição…" : "Localizando áudio…")
+            popoverController?.state = .loading(force ? "Refazendo transcrição…" : (bubble.kind == .video ? "Localizando vídeo…" : "Localizando áudio…"))
         }
         // Already-transcribed bubble and not forcing: resolve hash to hit cache; we still need the audio for the content hash.
         bg.async { [weak self] in
@@ -727,11 +731,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopo
 
     private func transcribe(url: URL, hash: String, bubble: Bubble, rid: UUID) {
         guard rid == activeRequestID, lockedKey == bubble.key, let ctrl = popoverController else { return }
-        ctrl.state = .loading("Transcrevendo com Whisper…")
+        ctrl.state = .loading(bubble.kind == .video ? "Extraindo o áudio do vídeo…" : "Transcrevendo com Whisper…")
         Task { [weak self] in
             guard let self else { return }
+            var tempAudio: URL?
+            defer { if let t = tempAudio { try? FileManager.default.removeItem(at: t) } }
             do {
-                let t = try await self.client.transcribe(fileURL: url)
+                let uploadURL: URL
+                if bubble.kind == .video {
+                    let extracted = try await AudioExtractor.extractAudio(from: url)
+                    tempAudio = extracted
+                    uploadURL = extracted
+                    DispatchQueue.main.async {
+                        if rid == self.activeRequestID, self.lockedKey == bubble.key, let c = self.popoverController {
+                            c.state = .loading("Transcrevendo com Whisper…")
+                        }
+                    }
+                } else {
+                    uploadURL = url
+                }
+                let t = try await self.client.transcribe(fileURL: uploadURL)
                 if !hash.isEmpty { self.store.save(hash: hash, transcript: t); self.transcribedHashForBubble[bubble.key] = hash }
                 DispatchQueue.main.async {
                     self.transcribedKeys.insert(bubble.key)

@@ -1,6 +1,6 @@
 # Transcritor
 
-Aplicativo de barra de menus para macOS que transcreve mensagens de voz do WhatsApp Desktop. Ao passar o mouse sobre um áudio, aparece um botão **Transcrever** ao lado do balão. O clique envia o áudio para a OpenRouter (`openai/whisper-large-v3-turbo`, idioma `pt`) e mostra o texto num popup ancorado, com parágrafos separados automaticamente e texto selecionável.
+Aplicativo de barra de menus para macOS que transcreve mensagens de voz e **vídeos** do WhatsApp Desktop. Ao passar o mouse sobre um áudio ou vídeo, aparece um botão **Transcrever** ao lado do balão. Nos áudios, o arquivo segue para a OpenRouter (`openai/whisper-large-v3-turbo`, idioma `pt`). Nos vídeos, o app extrai a faixa de áudio para um M4A temporário com AVFoundation, sem ffmpeg, envia só o áudio e apaga o temporário ao final. O texto aparece num popup ancorado, com parágrafos separados automaticamente e texto selecionável.
 
 O Transcritor não modifica o WhatsApp, não envia mensagens e não usa injeção de código. Ele lê os balões pela API de Acessibilidade do macOS e consulta o banco local do WhatsApp em modo somente leitura.
 
@@ -59,7 +59,7 @@ Ao clicar em Transcrever sem essa permissão, o popup explica o que fazer e fica
 3. Clique. O popup mostra o carregamento e depois o texto em parágrafos.
 4. **Copiar** copia o texto formatado. **Refazer** é a única ação que faz uma nova chamada à OpenRouter. **X** fecha o popup. Clicar fora do popup também fecha.
 
-O botão da barra de menus tem **Ativar**, **Desativar**, **Limpar tudo…** (apaga as transcrições salvas e compacta o banco, com confirmação e contagem do que foi removido), o status das permissões e **Sair**.
+O botão da barra de menus tem **Ativar**, **Desativar**, **Limpar tudo…** (apaga as transcrições salvas, compacta o banco e remove os temporários de vídeo, com confirmação e contagem do que foi removido), o status das permissões e **Sair**.
 
 ## Cache e privacidade
 
@@ -74,7 +74,8 @@ O botão da barra de menus tem **Ativar**, **Desativar**, **Limpar tudo…** (ap
 - O WhatsApp não tem API de plugins. O botão é um overlay desenhado sobre o app, e o texto aparece num popup ancorado, não dentro do layout interno do WhatsApp.
 - O overlay só funciona com o WhatsApp em primeiro plano e depende dos rótulos de Acessibilidade em pt-BR ou inglês (`Mensagem de voz, Duração: …, HH:MM`). Se o WhatsApp mudar esses textos, o parser precisa de ajuste.
 - Mensagens de voz enviadas pelo próprio usuário e alguns formatos de grupo podem não ser reconhecidos. Nesse caso, use o modo Salvar em Downloads.
-- Áudios ainda não baixados neste Mac não têm arquivo local. Toque neles no WhatsApp antes de transcrever.
+- Áudios e vídeos ainda não baixados neste Mac não têm arquivo local. Abra-os no WhatsApp antes de transcrever.
+- Vídeos sem faixa de áudio (GIFs e alguns encaminhados) exibem o aviso de que não há áudio para transcrever.
 - Se existirem dois áudios com mesma duração, mesmo minuto e mesma direção, o app considera ambíguo e não envia nada.
 - O custo de cada chamada é o da OpenRouter para o modelo escolhido. O `usage.cost` retornado pela API é guardado no cache.
 

@@ -2,6 +2,7 @@ import Foundation
 import CryptoKit
 import SQLite3
 import AppKit
+import AVFoundation
 
 let appSupportDir: URL = {
     let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -22,10 +23,18 @@ func cleanLabel(_ raw: String) -> String {
     return out.trimmingCharacters(in: .whitespacesAndNewlines)
 }
 
+enum BubbleKind: String {
+    case voice
+    case video
+
+    var dbMessageType: Int32 { self == .voice ? 3 : 2 }
+}
+
 struct Bubble {
     let key: String
     let frame: CGRect          // AX coordinates (origin top-left of primary display)
     let desc: String
+    let kind: BubbleKind
     let duration: Int
     let hour: Int
     let minute: Int
@@ -33,29 +42,38 @@ struct Bubble {
     let chat: String
 }
 
-func parseVoiceBubble(desc raw: String, frame: CGRect, chat: String, occurrence: Int) -> Bubble? {
+func parseMediaBubble(desc raw: String, frame: CGRect, chat: String, occurrence: Int) -> Bubble? {
     let d = cleanLabel(raw)
     let lower = d.lowercased() as NSString
     let full = NSRange(location: 0, length: lower.length)
 
     // Respostas citam a mensagem original depois de "Mensagem citada." / "Quoted message".
-    // O áudio real vem antes desse marcador; o trecho citado não deve contar como áudio.
+    // A mídia real vem antes desse marcador; o trecho citado não deve contar como mídia.
     let quoteRegex = try! NSRegularExpression(pattern: "(?i)(mensagem citada|quoted message|message quoted)")
     let quoteMatch = quoteRegex.firstMatch(in: lower as String, range: full)
     let actualLen = quoteMatch.map { $0.range.location } ?? lower.length
     let actual = lower.substring(with: NSRange(location: 0, length: actualLen)) as NSString
 
-    // Descrição estruturada do áudio real: "Mensagem de voz, Duração:", "Voice message from X, Duration:",
-    // "Sua mensagem de voz, Duração:", "Your voice message, Duration:" etc.
+    // Áudio: "Mensagem de voz, Duração:", "Voice message from X, Duration:", "Sua mensagem de voz, Duração:", "Your voice message, Duration:"
+    // Vídeo: "Vídeo, Duração:", "Video, Duration:", "Sua mensagem, Vídeo, Duração:" etc.
     let voiceRegex = try! NSRegularExpression(pattern: "(?i)(sua mensagem de voz|your voice message|mensagem de voz(?: de [^,]+)?|voice message(?: from [^,]+)?)\\s*,\\s*(?:dura[çc][ãa]o|duration)\\s*:")
+    let videoRegex = try! NSRegularExpression(pattern: "(?i)(v[ií]deo|video)\\s*,\\s*(?:dura[çc][ãa]o|duration)\\s*:")
     let actualRange = NSRange(location: 0, length: actual.length)
-    guard let vm = voiceRegex.firstMatch(in: actual as String, range: actualRange) else { return nil }
+    let kind: BubbleKind
+    let matched: NSTextCheckingResult
+    if let vm = voiceRegex.firstMatch(in: actual as String, range: actualRange) {
+        kind = .voice; matched = vm
+    } else if let vid = videoRegex.firstMatch(in: actual as String, range: actualRange) {
+        kind = .video; matched = vid
+    } else {
+        return nil
+    }
 
-    let voiceStart = vm.range.location
-    let segment = actual.substring(from: voiceStart) as NSString
+    let mediaStart = matched.range.location
+    let segment = actual.substring(from: mediaStart) as NSString
     let segRange = NSRange(location: 0, length: segment.length)
-    let prefix = actual.substring(to: voiceStart).lowercased()
-    let marker = actual.substring(with: vm.range(at: 1)).lowercased()
+    let prefix = actual.substring(to: mediaStart).lowercased()
+    let marker = actual.substring(with: matched.range(at: 1)).lowercased()
 
     // Duração: "Duração: 1 minuto e 9 segundos", "Duration: 16 seconds"
     var seconds = 0
@@ -68,7 +86,7 @@ func parseVoiceBubble(desc raw: String, frame: CGRect, chat: String, occurrence:
         else if unit.hasPrefix("hora") || unit.hasPrefix("hour") { seconds += n * 3600 }
     }
 
-    // Horário: último HH:MM / HH.MM do próprio áudio (24h ou 12h com AM/PM)
+    // Horário: último HH:MM / HH.MM da própria mídia (24h ou 12h com AM/PM)
     var hour = -1, minute = -1
     let timeRegex = try! NSRegularExpression(pattern: "(?<!\\d)(\\d{1,2})[:.](\\d{2})(?!\\d)(\\s*[ap]\\.?m\\.?)?", options: [.caseInsensitive])
     if let m = timeRegex.matches(in: segment as String, range: segRange).last {
@@ -84,7 +102,7 @@ func parseVoiceBubble(desc raw: String, frame: CGRect, chat: String, occurrence:
 
     let fromMe = prefix.contains("sua mensagem") || prefix.contains("your message") || prefix.contains("enviada para") || prefix.contains("sent to")
         || marker.hasPrefix("sua mensagem") || marker.hasPrefix("your voice")
-    return Bubble(key: "\(chat)|\(d)#\(occurrence)", frame: frame, desc: d, duration: seconds, hour: hour, minute: minute, fromMe: fromMe, chat: chat)
+    return Bubble(key: "\(chat)|\(kind.rawValue)|\(d)#\(occurrence)", frame: frame, desc: d, kind: kind, duration: seconds, hour: hour, minute: minute, fromMe: fromMe, chat: chat)
 }
 
 // MARK: - WhatsApp database (read-only)
@@ -105,9 +123,9 @@ enum ResolveError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .noDiskAccess: return "Sem permissão para ler os áudios do WhatsApp."
-        case .ambiguous: return "Encontrei mais de um áudio compatível com esta mensagem, então não enviei nada para evitar transcrever o áudio errado. Use o botão direito no áudio → Salvar em Downloads e o app transcreve o arquivo salvo."
-        case .notFound: return "Não encontrei o áudio correspondente a esta mensagem no banco local do WhatsApp."
-        case .notDownloaded: return "Este áudio ainda não foi baixado neste Mac. Toque nele no WhatsApp para baixar e tente de novo."
+        case .ambiguous: return "Encontrei mais de um arquivo compatível com esta mensagem, então não enviei nada para evitar transcrever o arquivo errado. Use o botão direito na mensagem → Salvar em Downloads e o app transcreve o arquivo salvo."
+        case .notFound: return "Não encontrei o arquivo correspondente a esta mensagem no banco local do WhatsApp."
+        case .notDownloaded: return "Este arquivo ainda não foi baixado neste Mac. Abra-o no WhatsApp para baixar e tente de novo."
         }
     }
 }
@@ -126,7 +144,7 @@ enum WhatsAppDB {
         return sqlite3_exec(db, "SELECT 1 FROM ZWAMESSAGE LIMIT 1", nil, nil, nil) == SQLITE_OK
     }
 
-    private static func notes(chatName: String) -> [VoiceNote] {
+    private static func notes(chatName: String, messageType: Int32) -> [VoiceNote] {
         var db: OpaquePointer?
         guard sqlite3_open_v2(dbURL.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else { sqlite3_close(db); return [] }
         defer { sqlite3_close(db) }
@@ -135,14 +153,15 @@ enum WhatsAppDB {
             FROM ZWAMESSAGE m
             JOIN ZWAMEDIAITEM i ON i.Z_PK = m.ZMEDIAITEM
             JOIN ZWACHATSESSION s ON s.Z_PK = m.ZCHATSESSION
-            WHERE m.ZMESSAGETYPE = 3 AND s.ZPARTNERNAME = ?
+            WHERE m.ZMESSAGETYPE = ? AND s.ZPARTNERNAME = ?
             ORDER BY m.ZMESSAGEDATE DESC LIMIT 600
             """
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return [] }
         defer { sqlite3_finalize(stmt) }
         let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-        sqlite3_bind_text(stmt, 1, chatName, -1, transient)
+        sqlite3_bind_int(stmt, 1, messageType)
+        sqlite3_bind_text(stmt, 2, chatName, -1, transient)
         var out: [VoiceNote] = []
         while sqlite3_step(stmt) == SQLITE_ROW {
             guard let p = sqlite3_column_text(stmt, 0) else { continue }
@@ -160,7 +179,7 @@ enum WhatsAppDB {
     static func resolve(_ bubble: Bubble) -> Result<URL, ResolveError> {
         guard canRead() else { return .failure(.noDiskAccess) }
         let cal = Calendar.current
-        let all = notes(chatName: bubble.chat)
+        let all = notes(chatName: bubble.chat, messageType: bubble.kind.dbMessageType)
         let candidates = all.filter { n in
             let c = cal.dateComponents([.hour, .minute], from: n.date)
             guard c.hour == bubble.hour, c.minute == bubble.minute else { return false }
@@ -245,6 +264,68 @@ private func shouldMerge(prev: String, next: String, abbreviations: Set<String>)
     if abbreviations.contains(bare) || abbreviations.contains(lastWord) { return true }
     if bare.count == 1, CharacterSet.letters.contains(bare.unicodeScalars.first!) { return true }
     return false
+}
+
+// MARK: - Video → audio extraction (AVFoundation, no ffmpeg)
+
+enum AudioExtractError: LocalizedError {
+    case noAudio
+    case failed(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .noAudio: return "Este vídeo não tem faixa de áudio para transcrever."
+        case .failed(let detail): return "Não consegui extrair o áudio do vídeo: \(detail)"
+        }
+    }
+}
+
+enum AudioExtractor {
+    static let tempDir: URL = {
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        let dir = base.appendingPathComponent("Transcritor/tmp", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        return dir
+    }()
+
+    /// Extrai a faixa de áudio do vídeo para um M4A (AAC) temporário. O chamador apaga o arquivo depois.
+    static func extractAudio(from videoURL: URL) async throws -> URL {
+        let asset = AVURLAsset(url: videoURL)
+        let tracks = asset.tracks(withMediaType: .audio)
+        guard !tracks.isEmpty else { throw AudioExtractError.noAudio }
+        let out = tempDir.appendingPathComponent("audio-\(UUID().uuidString).m4a")
+        try? FileManager.default.removeItem(at: out)
+        guard let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A) else {
+            throw AudioExtractError.failed("exportador de áudio indisponível")
+        }
+        session.outputURL = out
+        session.outputFileType = .m4a
+        session.shouldOptimizeForNetworkUse = false
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            session.exportAsynchronously {
+                switch session.status {
+                case .completed:
+                    continuation.resume()
+                case .failed:
+                    continuation.resume(throwing: AudioExtractError.failed(session.error?.localizedDescription ?? "falha ao exportar"))
+                case .cancelled:
+                    continuation.resume(throwing: AudioExtractError.failed("exportação cancelada"))
+                default:
+                    continuation.resume(throwing: AudioExtractError.failed("não foi possível extrair o áudio"))
+                }
+            }
+        }
+        guard FileManager.default.fileExists(atPath: out.path) else {
+            throw AudioExtractError.failed("arquivo de áudio não foi gerado")
+        }
+        return out
+    }
+}
+
+func clearTempAudioFiles() {
+    let fm = FileManager.default
+    guard let items = try? fm.contentsOfDirectory(at: AudioExtractor.tempDir, includingPropertiesForKeys: nil) else { return }
+    for u in items { try? fm.removeItem(at: u) }
 }
 
 // MARK: - Hashing & audio format
